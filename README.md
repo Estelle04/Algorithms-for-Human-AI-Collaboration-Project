@@ -26,12 +26,11 @@ python main.py
 | `model.py` | MLPClassifier (S1) and MLPJoint (S3) architectures |
 | `strategy1.py` | Full automation baseline (S1) |
 | `strategy1_5.py` | MC dropout uncertainty triage (S2) |
-| `strategy2.py` | Joint OvA + conformal guardrail (S3) |
-| `conformal.py` | Split conformal predictor |
+| `strategy3.py` | Online Bandit Learning (S3) |
 | `main.py` | Full pipeline orchestration |
 
 
 ## Cost structure
 - C_err   = 1.0  (wrong automated diagnosis — patient harm)
-- C_esc   = 0.10 (escalate to cardiologist — consultation cost)
+- C_esc   = 0.05 (escalate to cardiologist — consultation cost)
 - C_delay = 0.20 (defer for additional tests — treatment delay)
