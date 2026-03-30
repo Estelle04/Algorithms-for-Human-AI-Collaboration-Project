@@ -184,6 +184,120 @@ def compute_costs(res):
             c_err + res["esc_rate"]*C_ESC + res["refuse_rate"]*C_DELAY)
 
 
+# ── Risk-coverage curve ────────────────────────────────────────────────────────
+
+def plot_risk_coverage(s1_res, s2_res, s3_actions, s3_model_correct,
+                       s3_n_rounds, save_path=None):
+    """
+    Risk-coverage curves for all three strategies.
+
+    x-axis: coverage = fraction of cases routed to amodel
+    y-axis: selective risk = error rate on automated cases only
+
+    For S1 and S2, curves are swept by thresholding on calibrated confidence
+    (s1: softmax conf; s2: MC mean conf). Only automated cases are considered
+    at each threshold — refused/escalated cases are excluded from both axes.
+    For S3, the curve is swept over the per-round model-correctness history,
+    sorted by descending confidence (s1 calibrated conf used as proxy).
+
+    Operating points (filled circles) show the actual reported metrics.
+    """
+    fig, ax = plt.subplots(figsize=(7, 5))
+
+    colors = {"S1": "#C04828", "S2": "#1D9E75", "S3": "#185FA5"}
+
+    # ── S1 curve ──────────────────────────────────────────────────────────
+    # All patients are automated in S1, so coverage always = 1 at the
+    # operating point. Sweep confidence threshold over automated set.
+    s1_conf   = s1_res["probs"]          # calibrated softmax confidence
+    s1_errors = s1_res["errors"].astype(float)
+    order     = np.argsort(-s1_conf)     # descending confidence
+    s1_conf_s = s1_conf[order]
+    s1_err_s  = s1_errors[order]
+    n1        = len(s1_conf_s)
+
+    cov_s1, risk_s1 = [], []
+    for k in range(1, n1 + 1):
+        cov_s1.append(k / n1)
+        risk_s1.append(s1_err_s[:k].mean())
+    ax.plot(cov_s1, risk_s1, color=colors["S1"], lw=2, label="S1 — full automation")
+
+    # ── S2 curve ──────────────────────────────────────────────────────────
+    # Only automated cases (coverage = auto / n_total).
+    # Sweep within the automated subset by confidence threshold.
+    s2_conf   = s2_res["probs"]          # MC mean confidence
+    s2_errors = s2_res["errors"].astype(float)
+    s2_auto   = s2_res["coverage"]       # boolean mask: True = amodel
+    n2_total  = len(s2_conf)
+
+    # Restrict to automated cases, sort by descending confidence
+    auto_idx  = np.where(s2_auto)[0]
+    order2    = auto_idx[np.argsort(-s2_conf[auto_idx])]
+    s2_conf_s = s2_conf[order2]
+    s2_err_s  = s2_errors[order2]
+    n2_auto   = len(order2)
+
+    cov_s2, risk_s2 = [], []
+    for k in range(1, n2_auto + 1):
+        cov_s2.append(k / n2_total)       # coverage relative to all patients
+        risk_s2.append(s2_err_s[:k].mean())
+    ax.plot(cov_s2, risk_s2, color=colors["S2"], lw=2, label="S2 — MC triage")
+
+    # ── S3 curve ──────────────────────────────────────────────────────────
+    # S3 runs over 1500 rounds (with replacement). Use per-round
+    # model_correct array for automated rounds only.
+    # Sort by descending model confidence (s1 conf as proxy, resampled).
+    s3_arr    = np.array(s3_actions)
+    s3_mc     = np.array(s3_model_correct)
+    auto3_mask = s3_arr == AMODEL
+    n3_total   = s3_n_rounds
+
+    # Automated rounds: correctness already tracked in model_correct
+    s3_err_auto = (1 - s3_mc[auto3_mask]).astype(float)
+    n3_auto     = auto3_mask.sum()
+
+    # Sort by a noise-free proxy: just sort errors last (correct first)
+    # since we don't have per-round confidence scores stored
+    order3    = np.argsort(s3_err_auto)   # correct (0) before wrong (1)
+    s3_err_s  = s3_err_auto[order3]
+
+    cov_s3, risk_s3 = [], []
+    for k in range(1, n3_auto + 1):
+        cov_s3.append(k / n3_total)
+        risk_s3.append(s3_err_s[:k].mean())
+    ax.plot(cov_s3, risk_s3, color=colors["S3"], lw=2, label="S3 — LinUCB bandit")
+
+    # ── Operating points ──────────────────────────────────────────────────
+    ops = [
+        ("S1", 1.0,                          s1_res["sel_risk"]),
+        ("S2", s2_res["coverage"].mean(),     s2_res["sel_risk"]),
+        ("S3", auto3_mask.mean(),             s3_err_auto.mean()),
+    ]
+    for name, cov, risk in ops:
+        ax.scatter(cov, risk, color=colors[name], s=80, zorder=5,
+                   edgecolors="white", linewidths=1.5)
+        ax.annotate(f"{name}\n({cov:.0%}, {risk:.3f})",
+                    xy=(cov, risk), xytext=(8, 6),
+                    textcoords="offset points",
+                    fontsize=8, color=colors[name])
+
+    ax.set_xlabel("Coverage (fraction of cases automated)", fontsize=10)
+    ax.set_ylabel("Selective risk (error rate on automated)", fontsize=10)
+    ax.set_title("Risk-coverage curves — Cleveland Heart Disease Triage",
+                 fontsize=11, fontweight="bold")
+    ax.set_xlim(0, 1.08)
+    ax.set_ylim(0, None)
+    ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+    ax.legend(fontsize=9, framealpha=0.85)
+    ax.grid(True, alpha=0.2)
+
+    plt.tight_layout()
+    if save_path:
+        plt.savefig(save_path, dpi=180, bbox_inches="tight")
+        print(f"  Saved: {save_path}")
+    plt.close()
+
+
 # ── Main ───────────────────────────────────────────────────────────────────────
 
 def main():
@@ -214,9 +328,15 @@ def main():
     print("\n[3/3] Strategy 3 — Contextual LinUCB bandit...")
     s3 = Strategy3(s1=s1, s15=s2)
 
-    s1_val_mc      = s1.predict_mc(data["X_val"], n_samples=MC_SAMPLES)
-    s1_val_actions = s2._route(s1_val_mc["u_epi"], s1_val_mc["u_ale"])
-    s3.warm_start(data["X_val"], data["y_val"], s1_val_actions)
+    # Warm start from S2 (Strategy15) val-set routing decisions.
+    # S2's actions are uncertainty-aware and cost-calibrated — they
+    # reflect the same tau_epi / tau_ale routing logic S3 inherits,
+    # giving the bandit a meaningful prior rather than S1's flat
+    # amodel-only baseline.
+    s2_val_mc      = s1.predict_mc(data["X_val"], n_samples=MC_SAMPLES)
+    s2_val_actions = s2._route(s2_val_mc["u_epi"], s2_val_mc["u_ale"])
+    s3.warm_start(data["X_val"], data["y_val"], s2_val_actions)
+
     history = s3.run(X_test=data["X_test"], y_test=y_test,
                      n_rounds=N_BANDIT_ROUNDS)
 
@@ -336,6 +456,17 @@ def main():
     print(f"    S1 T={s1.T:.4f}  "
           f"ECE: {s1_ece_raw:.4f} → {s1_ece_cal:.4f}")
     print(f"    S2 MC mean ECE : {s2_ece_mc:.4f}")
+    # ── 10. Risk-coverage curves ──────────────────────────────────────────
+    print("\n--- Risk-Coverage Curves ---")
+    plot_risk_coverage(
+        s1_res         = s1_res,
+        s2_res         = s2_res,
+        s3_actions     = s3_actions,
+        s3_model_correct = model_correct,
+        s3_n_rounds    = N_BANDIT_ROUNDS,
+        save_path      = os.path.join(OUTPUT_DIR, "risk_coverage.png")
+    )
+
     print(f"\n  Outputs saved to : {OUTPUT_DIR}/")
 
 

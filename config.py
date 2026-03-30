@@ -42,11 +42,11 @@ C_DELAY = 0.20   # defer for additional tests — treatment delay cost
 # ── Human accuracy (simulated cardiologist) ────────────────────────────────────
 PROF_ACC_BASE = 0.84   # baseline cardiologist accuracy on heart disease
 PROF_ACC_EPI  = 0.90   # high epistemic uncertainty — expert resolves ambiguity
-PROF_ACC_ALE  = 0.78   # high aleatoric — even expert struggles on ambiguous cases
+PROF_ACC_ALE  = 0.78  # high aleatoric — even expert struggles on ambiguous cases
 
 # ── Routing thresholds (initial — tuned on val set) ────────────────────────────
-TAU_EPI = 0.10
-TAU_ALE = 0.50
+TAU_EPI = 0.25
+TAU_ALE = 0.60
 
 # ── MC Dropout ─────────────────────────────────────────────────────────────────
 MC_SAMPLES = 50
@@ -58,11 +58,11 @@ AREFUSE = 2
 
 # ── S4 Bandit ─────────────────────────────────────────────────────────────────
 N_BANDIT_ROUNDS = 1500    # configured rounds (actual = min(this, len(test)))
-PROF_CAPACITY   = 10      # max cardiologist reviews per period
+PROF_CAPACITY   = 5      # max cardiologist reviews per period
 LAMBDA_INIT     = 0.0     # initial shadow price
 LAMBDA_STEP     = 0.15    # shadow price increment per overflow
 LAMBDA_MAX      = 10.0    # cap on shadow price
-HUMAN_BUDGET    = 0.10    # 10% of rounds = max human reviews
+HUMAN_BUDGET    = 0.20    # 20% of rounds = max human reviews
 
 # ── Model save paths ──────────────────────────────────────────────────────────
 S1_MODEL_PATH  = os.path.join(BASE_DIR, "mlp_s1.pt")

@@ -13,8 +13,17 @@ Builds on S1 (which handles training and temperature scaling) with:
 Temperature scaling is inherited from S1.calibrate() — T is applied
 inside each MC forward pass in s1.predict_mc().
 
-The routing is post-hoc and does not require
-retraining the model.
+The routing is post-hoc and does not require retraining the model.
+
+Cost model (consistent between tune_thresholds and evaluate)
+─────────────────────────────────────────────────────────────
+R(π) = err_rate_auto * auto_rate * C_ERR          ← automated error risk
+     + (1 - PROF_ACC_BASE) * esc_rate * C_ERR     ← human error risk
+     + esc_rate * C_ESC                            ← escalation cost
+     + ref_rate * C_DELAY                          ← deferral cost
+
+Both tune_thresholds and evaluate use this same expression so the
+validation objective and test-time total cost measure the same thing.
 """
 
 import numpy as np
@@ -57,6 +66,25 @@ class Strategy15:
         actions[(u_epi <= te) & (u_ale > ta)] = AREFUSE
         return actions
 
+    # ── Shared cost function ───────────────────────────────────────────────
+
+    @staticmethod
+    def _compute_risk(errors, actions, automated):
+        """
+        R(π) consistent with the lecture's action-risk formulation.
+        Includes human error risk so escalation is not treated as free.
+        """
+        esc_rate = np.mean(actions == AHUMAN)
+        ref_rate = np.mean(actions == AREFUSE)
+        err_rate = errors[automated].mean() if automated.sum() > 0 else 0.0
+
+        cost_err = err_rate * automated.mean() * C_ERR
+        cost_hum = (1 - PROF_ACC_BASE) * esc_rate * C_ERR  # human error risk
+        cost_esc = esc_rate * C_ESC                          # consultation cost
+        cost_dly = ref_rate * C_DELAY
+        cost_tot = cost_err + cost_hum + cost_esc + cost_dly
+        return cost_err, cost_hum, cost_esc, cost_dly, cost_tot
+
     # ── Threshold tuning ───────────────────────────────────────────────────
 
     def tune_thresholds(self, s1, X_val, y_val):
@@ -95,14 +123,8 @@ class Strategy15:
                 automated = actions == AMODEL
                 if automated.mean() < MIN_AUTO:
                     continue
-                esc_rate = np.mean(actions == AHUMAN)
-                ref_rate = np.mean(actions == AREFUSE)
-                r_pi = (
-                    errors[automated].mean() * automated.mean() * C_ERR
-                    + (1 - PROF_ACC_BASE) * esc_rate * C_ERR
-                    + esc_rate * C_ESC
-                    + ref_rate * C_DELAY
-                )
+                _, _, _, _, r_pi = self._compute_risk(errors, actions,
+                                                       automated)
                 if r_pi < best_risk:
                     best_risk = r_pi
                     best_te, best_ta = te, ta
@@ -140,11 +162,9 @@ class Strategy15:
         ref_rate = np.mean(actions == AREFUSE)
         sel_risk = errors[auto].mean() if auto.sum() > 0 else np.nan
         full_acc = np.mean(preds == y_test)
-        cost_err = (errors[auto].mean() * auto.mean() * C_ERR
-                    if auto.sum() > 0 else 0.0)
-        cost_esc = esc_rate * C_ESC
-        cost_dly = ref_rate * C_DELAY
-        cost_tot = cost_err + cost_esc + cost_dly
+
+        cost_err, cost_hum, cost_esc, cost_dly, cost_tot = \
+            self._compute_risk(errors, actions, auto)
 
         print(f"\n[S1.5] Results (N={n}):")
         print(f"  τ_epi={self.tau_epi:.4f}  τ_ale={self.tau_ale:.4f}")
@@ -156,6 +176,11 @@ class Strategy15:
               f"{(actions==AREFUSE).sum()} ({ref_rate:.1%})")
         if not np.isnan(sel_risk):
             print(f"  Selective risk : {sel_risk:.4f}")
+        print(f"  Cost breakdown :")
+        print(f"    Auto error   : {cost_err:.4f}")
+        print(f"    Human error  : {cost_hum:.4f}")
+        print(f"    Escalation   : {cost_esc:.4f}")
+        print(f"    Deferral     : {cost_dly:.4f}")
         print(f"  Total cost     : {cost_tot:.4f}")
 
         return {
@@ -173,7 +198,7 @@ class Strategy15:
             "u_epi":       u_epi,
             "u_ale":       u_ale,
             "cost_err":    cost_err,
-            "cost_esc":    cost_esc,
+            "cost_esc":    cost_esc + cost_hum,  # total human-related cost
             "cost_dly":    cost_dly,
             "cost_tot":    cost_tot,
         }
